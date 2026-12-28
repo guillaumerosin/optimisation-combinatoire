@@ -1,0 +1,600 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[french]{babel}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,babel}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.16,/pgf/number format/.cd,use comma,1000 sep={\,}}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage{xurl}
+\usepackage[colorlinks=true,linkcolor=black,citecolor=jzero,urlcolor=jzero]{hyperref}
+
+\definecolor{jzero}{HTML}{2F6FD6}
+\definecolor{jun}{HTML}{D98A14}
+\definecolor{jdeux}{HTML}{1F9D74}
+\definecolor{accent}{HTML}{D1452F}
+\definecolor{gris}{HTML}{5B6774}
+\definecolor{grille}{HTML}{E6EAEF}
+\definecolor{fond}{HTML}{F3F5F8}
+
+\hypersetup{pdftitle={Résoudre le Job Shop avec un PSO pur},pdfauthor={Groupe B}}
+\setlength{\parskip}{5pt}
+\setlength{\parindent}{0pt}
+\setlist{itemsep=2pt,topsep=2pt}
+
+\lstset{basicstyle=\small\ttfamily,columns=fullflexible,keepspaces=true,
+  backgroundcolor=\color{fond},xleftmargin=8pt,aboveskip=8pt,belowskip=8pt,
+  literate={é}{{\'e}}1 {è}{{\`e}}1 {à}{{\`a}}1 {ê}{{\^e}}1 {ç}{{\c c}}1}
+
+% \op{machine}{debut}{fin}{couleur}{etiquette}
+\newcommand{\op}[5]{%
+  \fill[#4,rounded corners=1.5pt] (#2,{2-#1+0.13}) rectangle (#3,{2-#1+0.87});
+  \node[white,font=\scriptsize\bfseries] at ({(#2+#3)/2},{2-#1+0.5}) {#5};}
+\newcommand{\ganttfond}[1]{%
+  \foreach \t in {0,...,#1} \draw[grille] (\t,0) -- (\t,3);
+  \foreach \m in {0,1,2} {
+    \draw[gris!50] (0,{2-\m}) rectangle (#1,{3-\m});
+    \node[anchor=east,font=\small,text=gris] at (-0.15,{2-\m+0.5}) {M\m};}
+  \foreach \t in {0,2,...,#1} \node[font=\scriptsize,text=gris] at (\t,-0.3) {\t};}
+\newcommand{\fin}[1]{%
+  \draw[accent,very thick,dashed] (#1,-0.05) -- (#1,3.2);
+  \node[accent,font=\small\bfseries,anchor=south] at (#1,3.2) {fin = #1};}
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+\vspace*{4.5cm}
+{\Huge\bfseries Résoudre le Job Shop\\[8pt] avec un PSO pur\par}
+\vspace{1cm}
+{\Large Analyse, choix et résultats\par}
+\vspace{3cm}
+{\large Groupe B\par}
+\vspace{4pt}
+{\large Guillaume R., Avni et Guillaume C.\par}
+\vfill
+{\large Optimisation combinatoire --- Kévin Gaussin\\[4pt]
+HEH, année académique 2026--2027\par}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+\section{Le point de départ}
+
+On nous a donné un problème, une méthode et une minute. Le problème est le Job Shop :
+organiser le passage de plusieurs jobs sur plusieurs machines pour finir le plus tôt
+possible. La méthode, attribuée au hasard au groupe B, est l'optimisation par essaims
+particulaires, ou PSO. La minute est le temps de calcul autorisé par instance le jour du
+concours, sur quatre instances inconnues.
+
+Ce rapport raconte comment je suis arrivé au programme final. J'ai préféré suivre l'ordre
+de mes questions plutôt que celui des fichiers :
+\begin{enumerate}
+  \item Qu'est-ce qui rend ce problème difficile ?
+  \item Comment utiliser une méthode faite pour des nombres continus sur un problème d'ordre ?
+  \item Pourquoi l'essaim s'arrête-t-il de progresser, et que faire ?
+  \item Comment savoir si une idée aide vraiment, ou si j'ai juste eu de la chance ?
+\end{enumerate}
+
+\subsection{Une règle que je me suis fixée}
+
+Ma première version contenait une recherche locale de type tabou, greffée sur l'essaim.
+C'est une pratique connue : Sha et Hsu~\cite{sha2006} combinent par exemple un PSO et une
+recherche tabou sur ce même problème.
+
+Je l'ai pourtant retirée. La recherche tabou fait partie des métaheuristiques attribuées
+aux autres groupes, et avec un hybride je n'aurais plus su dire ce qui venait de l'essaim.
+Le programme final est donc un PSO pur : tout ce que j'ai ajouté agit sur l'essaim
+lui-même, ou sur la façon de lire une particule. Ce choix a un coût, dont je parle dans
+les résultats.
+
+\section{Comprendre le problème}
+
+\subsection{Un atelier et des files d'attente}
+
+Un Job Shop contient des \textbf{jobs} et des \textbf{machines}. Chaque job suit une
+recette fixe : une suite d'opérations, chacune sur une machine précise et pendant une
+durée précise. Trois contraintes s'appliquent :
+\begin{itemize}
+  \item les opérations d'un job se font dans l'ordre de sa recette ;
+  \item une machine ne traite qu'une opération à la fois ;
+  \item une opération commencée va jusqu'au bout.
+\end{itemize}
+
+On cherche à minimiser le \textbf{makespan}, c'est-à-dire l'instant où le dernier job se
+termine. Puisque les recettes et les durées sont imposées, il ne reste qu'une décision :
+dans quel ordre chaque machine traite les jobs qui l'attendent. La
+table~\ref{tab:recettes} reprend l'exemple du cours.
+
+\begin{table}[H]
+\centering
+\caption{L'exemple du cours : 3 jobs et 3 machines.}
+\label{tab:recettes}
+\begin{tabular}{llll}
+\toprule
+Job & Étape 1 & Étape 2 & Étape 3\\
+\midrule
+J0 & M0, durée 3 & M1, durée 2 & M2, durée 4\\
+J1 & M1, durée 4 & M2, durée 3 & M0, durée 2\\
+J2 & M2, durée 2 & M0, durée 5 & M1, durée 3\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{L'effet domino}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[x=0.72cm,y=0.68cm]
+  \node[anchor=west,font=\small\bfseries] at (0,3.55) {Ordre A : J1 avant J0 sur M1};
+  \ganttfond{14}
+  \op{0}{0}{3}{jzero}{J0} \op{0}{3}{8}{jdeux}{J2} \op{0}{8}{10}{jun}{J1}
+  \op{1}{0}{4}{jun}{J1}   \op{1}{4}{6}{jzero}{J0} \op{1}{8}{11}{jdeux}{J2}
+  \op{2}{0}{2}{jdeux}{J2} \op{2}{4}{7}{jun}{J1}   \op{2}{7}{11}{jzero}{J0}
+  \fin{11}
+\end{tikzpicture}
+
+\vspace{5mm}
+\begin{tikzpicture}[x=0.72cm,y=0.68cm]
+  \node[anchor=west,font=\small\bfseries] at (0,3.55) {Ordre B : J0 avant J1 sur M1};
+  \ganttfond{14}
+  \op{0}{0}{3}{jzero}{J0} \op{0}{3}{8}{jdeux}{J2} \op{0}{12}{14}{jun}{J1}
+  \op{1}{3}{5}{jzero}{J0} \op{1}{5}{9}{jun}{J1}   \op{1}{9}{12}{jdeux}{J2}
+  \op{2}{0}{2}{jdeux}{J2} \op{2}{5}{9}{jzero}{J0} \op{2}{9}{12}{jun}{J1}
+  \fin{14}
+\end{tikzpicture}
+\caption{Les mêmes recettes avec deux ordres de passage.}
+\label{fig:gantt}
+\end{figure}
+
+Dans l'ordre B, J0 passe avant J1 sur la machine 1. J1 commence donc à 5 au lieu de 0, et
+tout ce qui dépend de lui glisse. Aucune opération n'a changé de durée, et pourtant le
+planning est 27~\% plus long.
+
+J'en ai tiré une leçon pour la suite : \textbf{une petite décision locale peut avoir un
+effet global}. On ne peut donc pas juger un ordre sans construire le planning complet.
+
+\subsection{Pourquoi ne pas tout essayer ?}
+
+Pour ce petit atelier, c'est possible. Il existe $\frac{9!}{3!\,3!\,3!} = 1\,680$ séquences
+de placement. En les énumérant toutes, on trouve que la meilleure donne 11 et la pire 28,
+avec une moyenne de 16,2. L'optimum est atteint par 384 séquences.
+
+Pour 10 jobs et 10 machines, le même calcul donne environ $2{,}4\times10^{92}$ séquences.
+Même à un million d'évaluations par seconde, l'âge de l'univers n'y suffirait pas.
+
+Ce n'est pas un simple manque de puissance. Le problème est NP-difficile, un résultat
+établi par Garey, Johnson et Sethi~\cite{garey1976}. La synthèse de Lawler, Lenstra et
+Rinnooy Kan~\cite{lawler1981} le résume sans détour : \og \emph{The general job shop
+problem is extremely hard to solve optimally} \fg{}. Un détail m'a marqué dans ce texte :
+en 1981, une instance $10\times10$ publiée en 1963 n'était toujours pas résolue.
+
+J'en ai conclu qu'il fallait viser une très bonne solution en une minute, sans garantie
+d'optimalité. C'est le rôle d'une métaheuristique.
+
+\subsection{Des instances pour s'entraîner}
+
+Le cours fournit une instance $10\times10$, nommée \texttt{10\_10}. En comparant les
+nombres, on voit qu'elle est identique à abz5, une instance publique de la bibliothèque
+JSPLIB~\cite{jsplib}. C'était une bonne nouvelle : son optimum est connu, 1\,234, et
+d'autres instances du même genre sont disponibles.
+
+Comme la taille des instances du concours est inconnue, j'en ai retenu sept, de 100 à 600
+opérations.
+
+\begin{table}[H]
+\centering
+\caption{Les instances d'entraînement.}
+\label{tab:instances}
+\begin{tabular}{lrrr}
+\toprule
+Instance & Jobs $\times$ machines & Opérations & Meilleur makespan connu\\
+\midrule
+abz5 & $10\times10$ & 100 & 1\,234\\
+ft10 & $10\times10$ & 100 & 930\\
+la21 & $15\times10$ & 150 & 1\,046\\
+la26 & $20\times10$ & 200 & 1\,218\\
+ta01 & $15\times15$ & 225 & 1\,231\\
+ta21 & $20\times20$ & 400 & 1\,642\\
+ta41 & $30\times20$ & 600 & 2\,006\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Les valeurs des instances \og ta \fg{} viennent du site Optimizizer~\cite{optimizizer}, mis
+à jour en décembre 2026, car JSPLIB donne encore 1\,644 et 2\,018. Pour ta41, l'optimum
+exact reste inconnu : il se situe entre 1\,912 et 2\,006. Mon écart réel sur cette
+instance peut donc être plus grand que celui que j'affiche.
+
+\section{Comprendre la méthode imposée}
+
+\subsection{L'idée d'origine}
+
+Le PSO a été proposé par Kennedy et Eberhart en 1995~\cite{kennedy1995}. Leur article
+précise que la méthode a été découverte en simulant un modèle social simplifié, inspiré
+notamment des vols d'oiseaux et des bancs de poissons.
+
+Le principe tient en peu de mots. Un groupe de \textbf{particules} se déplace dans
+l'espace des solutions. Chacune possède :
+\begin{itemize}
+  \item une \textbf{position}, qui représente une solution ;
+  \item une \textbf{vitesse}, qui dit où elle va ;
+  \item un \textbf{souvenir}, la meilleure position qu'elle a visitée ;
+  \item un \textbf{guide}, la meilleure position trouvée par les particules qu'elle écoute.
+\end{itemize}
+
+\subsection{La formule, lue avec des mots}
+
+À chaque tour, la vitesse est recalculée pour chaque dimension, puis la particule avance :
+\begin{align*}
+v &\leftarrow w\,v + c_1 r_1\,(p - x) + c_2 r_2\,(g - x)\\
+x &\leftarrow x + v
+\end{align*}
+Ici, $x$ est la position, $v$ la vitesse, $p$ le souvenir et $g$ le guide. Les nombres
+$r_1$ et $r_2$ sont tirés au hasard entre 0 et 1 à chaque calcul. La formule additionne
+donc trois envies :
+\begin{enumerate}
+  \item \textbf{continuer} sur sa lancée ($w$, l'inertie) ;
+  \item \textbf{revenir} vers ce qui a déjà marché pour soi ($c_1$) ;
+  \item \textbf{suivre} ce qui a marché pour les autres ($c_2$).
+\end{enumerate}
+
+Tout l'équilibre du PSO est là. Avec trop d'inertie, l'essaim se disperse. Avec trop de
+suivi, tout le monde se retrouve au même endroit.
+
+\subsection{Mes solutions ne sont pas des nombres}
+
+La formule suppose qu'on peut soustraire deux solutions. Or que vaut \og J1 avant J0 \fg{}
+moins \og J0 avant J1 \fg{} ? Il y a deux façons de répondre :
+\begin{itemize}
+  \item \textbf{Redéfinir le mouvement.} Sha et Hsu~\cite{sha2006} représentent une
+    particule par des listes de préférence et la déplacent par échanges.
+  \item \textbf{Redéfinir la solution.} On garde des nombres réels et la formule intacte,
+    et on ajoute un traducteur qui transforme ces nombres en planning.
+\end{itemize}
+
+J'ai choisi la seconde voie, pour deux raisons. Elle garde la formule du PSO telle qu'elle
+est publiée, donc facile à expliquer. Et elle sépare le problème en deux parties
+améliorables indépendamment : l'essaim d'un côté, le traducteur de l'autre.
+
+\section{Traduire des nombres en planning}
+
+\subsection{Une clé par opération}
+
+Le codage que j'utilise s'appelle \textbf{clés aléatoires}, une idée de
+Bean~\cite{bean1994} pour les algorithmes génétiques. Une particule est une liste de
+nombres réels, un par opération. Pour une instance $10\times10$, elle contient donc 100
+nombres.
+
+La valeur d'une clé n'a pas de sens en soi. Seule la comparaison compte : entre deux
+opérations, celle qui a la plus petite clé est prioritaire.
+
+L'avantage est décisif : \textbf{n'importe quelle liste de nombres donne un planning
+valide}. L'essaim se déplace librement, sans jamais produire de solution interdite à
+réparer. C'est le décodeur qui garantit les trois contraintes.
+
+\subsection{Premier essai : le décodeur du cours}
+
+La façon la plus directe est de trier toutes les clés, d'en tirer une séquence de jobs,
+puis de placer chaque opération au plus tôt :
+\[ \text{début} = \max(\text{job prêt},\ \text{machine libre}) \]
+
+C'est le calcul des exemples du cours. On l'appelle décodeur \textbf{semi-actif}. Son
+défaut est qu'il place les opérations dans l'ordre du tri, même si cela laisse une machine
+vide alors qu'un autre job aurait pu l'utiliser. Il ne revient jamais combler ce trou.
+L'essaim peut donc passer beaucoup de temps à visiter des plannings absurdes.
+
+\subsection{Deuxième essai : Giffler et Thompson}
+
+J'ai cherché un décodeur qui ne construise que des plannings raisonnables. L'algorithme de
+Giffler et Thompson~\cite{giffler1960} produit des plannings dits \textbf{actifs} : aucune
+opération ne peut commencer plus tôt sans en retarder une autre. Les auteurs montrent que
+cet ensemble contient toujours un planning optimal. On élimine donc beaucoup de mauvaises
+solutions sans perdre la meilleure.
+
+L'algorithme avance opération par opération :
+\begin{enumerate}
+  \item Pour chaque job, calculer quand sa prochaine opération pourrait commencer et finir.
+  \item Repérer la fin la plus proche, notée $\varphi$. Sa machine est celle où se joue le
+    prochain conflit.
+  \item Sur cette machine, noter $\sigma$, le début le plus proche.
+  \item Lister les candidates : les opérations qui veulent cette machine et peuvent
+    commencer assez tôt.
+  \item \textbf{Choisir la candidate dont la clé est la plus petite.}
+  \item La placer, puis recommencer.
+\end{enumerate}
+
+La particule n'intervient qu'à l'étape 5. Elle ne décide plus de tout, seulement des vrais
+conflits.
+
+\subsection{Le réglage $\delta$ : combien d'attente accepter ?}
+
+À l'étape 4, que veut dire \og assez tôt \fg{} ? Je l'ai réglé avec un paramètre $\delta$
+entre 0 et 1. Une opération est candidate si elle peut commencer au plus tard à
+\[ \sigma + \delta\,(\varphi - \sigma). \]
+\begin{itemize}
+  \item Avec $\delta = 1$, on garde tous les plannings actifs.
+  \item Avec $\delta = 0$, une machine n'attend jamais si une opération est prête. L'espace
+    est plus petit et souvent bon, mais il peut exclure l'optimum.
+\end{itemize}
+
+L'idée de se placer entre les deux vient de Gonçalves, Mendes et
+Resende~\cite{goncalves2005}. Ils expliquent que l'ensemble des plannings actifs est très
+grand et contient beaucoup de solutions médiocres, et ils limitent le temps d'attente
+autorisé. Leur paramètre n'est pas identique au mien : ils fixent un délai maximal, alors
+que je règle une fraction de la fenêtre. Le principe est le même.
+
+Leurs résultats m'ont aussi averti du danger de $\delta = 0$. Sur ft10, dont l'optimum est
+930, leur version sans attente s'arrête à 951, alors que leur version intermédiaire
+atteint 930.
+
+\subsection{Vérifier que le décodeur change vraiment quelque chose}
+
+Pour isoler l'effet du décodeur, j'ai retiré l'essaim : 2\,000 particules tirées au hasard,
+traduites avec chaque décodeur, sans aucun apprentissage.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.78\textwidth,height=6cm,xmin=0,xmax=80,ymin=0.4,ymax=5.9,
+  xlabel={écart à l'optimum (\%)},
+  ytick={1,2,3,4,5},
+  yticklabels={GT $\delta=0$,GT $\delta=0{,}2$,GT $\delta=0{,}5$,GT $\delta=1$,Semi-actif},
+  xmajorgrids,grid style={grille},axis line style={gris},tick style={gris},
+  legend style={draw=none,font=\small,at={(0.98,0.05)},anchor=south east}]
+  \addplot[gris!50,thick,forget plot] coordinates {(27.7,5) (72.3,5)};
+  \addplot[gris!50,thick,forget plot] coordinates {(15.4,4) (45.9,4)};
+  \addplot[gris!50,thick,forget plot] coordinates {(4.9,3) (29.1,3)};
+  \addplot[gris!50,thick,forget plot] coordinates {(4.1,2) (23.8,2)};
+  \addplot[gris!50,thick,forget plot] coordinates {(3.2,1) (20.6,1)};
+  \addplot[only marks,mark=*,mark size=3pt,jzero,nodes near coords,point meta=x,
+    every node near coord/.append style={font=\scriptsize,anchor=south,yshift=2pt}]
+    coordinates {(27.7,5) (15.4,4) (4.9,3) (4.1,2) (3.2,1)};
+  \addlegendentry{meilleure des 2\,000}
+  \addplot[only marks,mark=*,mark size=3pt,gris,nodes near coords,point meta=x,
+    every node near coord/.append style={font=\scriptsize,anchor=south,yshift=2pt}]
+    coordinates {(72.3,5) (45.9,4) (29.1,3) (23.8,2) (20.6,1)};
+  \addlegendentry{moyenne}
+\end{axis}
+\end{tikzpicture}
+\caption{Écart à l'optimum de particules aléatoires sur abz5, selon le décodeur.
+GT désigne Giffler-Thompson.}
+\label{fig:hasard}
+\end{figure}
+
+Avec $\delta = 0{,}2$, le simple hasard tombe déjà à 4,1~\% de l'optimum. L'écart moyen,
+lui, est divisé par trois par rapport au décodeur semi-actif.
+
+La même expérience aide à comprendre pourquoi. Avec $\delta = 1$, environ 48~\% des
+décisions opposent plusieurs candidates. Avec $\delta = 0{,}2$, il n'en reste que 29~\%.
+Le décodeur règle seul une partie des choix, et l'essaim a moins de décisions à apprendre.
+
+En revanche, ce graphique ne suffit pas pour choisir $\delta$. Il favorise $\delta = 0$,
+le meilleur au hasard, alors que ce réglage peut rendre l'optimum inaccessible. Il fallait
+donc mesurer $\delta$ avec l'essaim en marche.
+
+\section{Empêcher l'essaim de s'endormir}
+
+\subsection{Le symptôme}
+
+Le programme affiche chaque nouveau record avec son heure. Lors d'un essai d'octobre sur
+abz5, la version de base trouvait son dernier record, 1\,283, après 5,4 secondes. Il ne se
+passait plus rien pendant les 50 secondes restantes.
+
+Accélérer le code n'aurait pas suffi : un essaim bloqué qui calcule deux fois plus vite
+reste bloqué. Le vrai problème est la \textbf{convergence prématurée}. Toutes les
+particules suivent le même meilleur point, se regroupent autour de lui, et leurs vitesses
+s'annulent. Il fallait donc des mécanismes qui gardent les particules différentes les unes
+des autres.
+
+\subsection{Changer qui écoute qui}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[p/.style={circle,draw=gris,fill=white,inner sep=0pt,minimum size=4mm},
+  b/.style={p,fill=jzero,draw=jzero}]
+  \foreach \nom/\dx in {g/0,a/5,c/10}
+    \foreach \i in {0,...,7} \coordinate (\nom\i) at ({\dx+1.35*cos(90-45*\i)},{1.35*sin(90-45*\i)});
+  \foreach \i in {1,...,7} \draw[jzero] (g\i) -- (g0);
+  \foreach \i [evaluate=\i as \u using {int(mod(\i+1,8))},evaluate=\i as \d using {int(mod(\i+2,8))}]
+    in {0,...,7} {\draw[gris!70] (a\i) -- (a\u); \draw[gris!70] (a\i) -- (a\d);}
+  \foreach \i in {1,2,4,7} \draw[jzero] (c5) -- (c\i);
+  \foreach \nom in {g,a,c} {\node[b] at (\nom0) {}; \foreach \i in {1,...,7} \node[p] at (\nom\i) {};}
+  \node[p,draw=jzero,very thick,fill=jzero!25] at (c5) {};
+  \node[align=center,font=\small] at (0,-2.2) {\textbf{Globale}\\tous suivent la meilleure};
+  \node[align=center,font=\small] at (5,-2.2) {\textbf{Anneau}\\on suit ses voisines};
+  \node[align=center,font=\small] at (10,-2.2) {\textbf{CLPSO}\\un exemple par clé};
+\end{tikzpicture}
+\caption{Qui écoute qui, dans un essaim réduit à 8 particules. La meilleure est en bleu plein.}
+\label{fig:topo}
+\end{figure}
+
+\textbf{L'anneau.} Les 30 particules sont placées en cercle, et chacune n'écoute que ses
+deux voisines de chaque côté. Une bonne solution se propage de proche en proche, ce qui
+laisse aux autres zones le temps d'être explorées.
+
+Ce choix s'appuie sur Mendes, Kennedy et Neves~\cite{mendes2004}. Dans leurs tests, aucune
+configuration où tout le monde est relié à tout le monde n'atteint 90~\% de réussite. Des
+versions en anneau y arrivent plusieurs fois, mais les auteurs signalent aussi leur
+lenteur. Avec une minute de calcul, cet avertissement compte.
+
+\textbf{CLPSO.} Cette variante de Liang et al.~\cite{liang2006} va plus loin. Une particule
+n'a plus un seul guide : pour chaque clé, elle peut apprendre d'une particule différente,
+choisie par un petit tournoi. Si elle ne progresse plus pendant 7 tours, elle change
+d'exemples. J'ai repris les valeurs publiées, $c = 1{,}49445$ et 7 tours de patience.
+
+\subsection{Savoir recommencer}
+
+Même un anneau finit par converger. Quand le meilleur de l'essaim ne progresse plus pendant
+200 tours, je garde cette particule et je relance toutes les autres au hasard.
+
+J'ai aussi essayé de les relancer \emph{autour} du record, avec un petit bruit. L'idée
+semblait meilleure, puisqu'on repart d'une bonne zone. Les essais d'octobre ont montré
+l'inverse. Mon explication est que l'essaim venait justement de passer 200 tours dans cette
+zone sans rien y trouver.
+
+\subsection{Plusieurs essaims plutôt qu'un grand}
+
+Mon processeur traite 12 threads en parallèle. Le programme lance donc 12 essaims, chacun
+avec ses propres tirages aléatoires :
+\begin{itemize}
+  \item une moitié utilise l'anneau avec relance ;
+  \item l'autre moitié utilise CLPSO ;
+  \item tous les 50 tours, la pire particule d'un essaim en retard adopte le record commun.
+\end{itemize}
+Cette \textbf{migration} fait circuler les bonnes solutions sans tout uniformiser,
+puisqu'une seule particule sur 30 est remplacée.
+
+\subsection{Les paramètres et leur origine}
+
+\begin{table}[H]
+\centering
+\caption{Les réglages du programme.}
+\label{tab:param}
+\begin{tabular}{lll}
+\toprule
+Paramètre & Valeur & Origine\\
+\midrule
+Particules par essaim & 30 & peu d'effet dans les essais\\
+$c_1$ et $c_2$ (anneau) & 1,49618 & théorie de la constriction\\
+Inertie $w$ & de 0,9 à 0,4 & usage courant~\cite{shi1998}\\
+Vitesse maximale & 0,2 & réglage par essais\\
+Voisines de chaque côté & 2 & réglage par essais\\
+Relance & 200 tours & réglage par essais\\
+Migration & 50 tours & réglage par essais\\
+$\delta$ du décodeur & 0,2 & réglage par essais\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La valeur 1,49618 vient des travaux de Clerc et Kennedy sur la stabilité~\cite{clerc2002}.
+Avec un coefficient total de 4,1, leur facteur de constriction vaut 0,7298, et
+$0{,}7298 \times 2{,}05 \approx 1{,}496$.
+
+En rédigeant, j'ai remarqué une incohérence dans ce réglage. Cette théorie suppose une
+inertie fixe de 0,7298, alors que la mienne descend de 0,9 à 0,4. \textbf{Je ne peux donc
+pas invoquer leur garantie de stabilité.} Au début de la recherche, c'est la vitesse
+maximale qui limite les déplacements. Le réglage repose sur l'expérience, pas sur la
+théorie.
+
+\subsection{Deux détails qui comptent}
+
+\textbf{Les clés ne sont pas bloquées entre 0 et 1.} Seul leur ordre compte. Bloquées,
+beaucoup s'accumuleraient exactement à 0 ou à 1, deviendraient égales, et la priorité entre
+opérations serait perdue.
+
+\textbf{Les égalités sont acceptées.} Beaucoup de plannings différents ont le même makespan.
+Si une particule trouve aussi bien que son souvenir, elle adopte la nouvelle position. Elle
+peut ainsi traverser un plateau au lieu d'y rester figée.
+
+\section{Construire un programme fiable}
+
+\subsection{Vue d'ensemble}
+
+Le programme est écrit en C++17, sans bibliothèque externe. Voici ce que fait chaque essaim :
+
+\begin{lstlisting}
+créer 30 particules au hasard et les évaluer
+tant qu'il reste du temps :
+    calculer l'inertie selon le temps écoulé
+    choisir le guide de chaque particule (anneau ou CLPSO)
+    pour chaque particule :
+        mettre à jour la vitesse, puis la position
+        décoder la position en planning, lire le makespan
+        si c'est aussi bien ou mieux que son souvenir : le remplacer
+        si c'est mieux que le record commun : le publier
+    tous les 50 tours : recevoir le record commun (migration)
+    après 200 tours sans progrès (anneau) : relancer l'essaim
+\end{lstlisting}
+
+\subsection{Ne jamais perdre la meilleure solution}
+
+Le jour du concours, un bon résultat perdu ne vaut rien. Le programme prend donc plusieurs
+précautions :
+\begin{itemize}
+  \item le record est partagé entre les essaims et protégé par un verrou, pris seulement
+    quand un essaim pense l'avoir battu ;
+  \item il est sauvegardé pendant la recherche, au plus une fois toutes les 2 secondes, puis
+    une dernière fois à la fin ;
+  \item la recherche s'arrête d'elle-même à la fin du budget, 60 secondes par défaut ;
+  \item l'horloge utilisée ne dépend pas de l'heure du système.
+\end{itemize}
+
+\subsection{Se méfier des fichiers d'entrée}
+
+Le lecteur d'instances accepte les commentaires, les lignes vides et les fins de ligne
+Windows. Ce dernier point était un vrai risque : sans nettoyage, un caractère invisible se
+retrouvait dans le nom du fichier de sortie.
+
+À l'inverse, un fichier incohérent est refusé avec un message clair, par exemple s'il manque
+une durée ou si un job passe deux fois sur la même machine. Des lignes en trop à la fin ne
+provoquent qu'un avertissement, car mieux vaut résoudre l'instance que la rejeter.
+
+\subsection{Vérifier avec un autre programme}
+
+Si le solveur se trompe en construisant un planning, il risque de se tromper aussi en le
+vérifiant. Un second programme, en Python, relit donc l'instance et le résultat. Il contrôle
+les trois contraintes et le makespan sans utiliser le code C++. Tous les résultats de la
+partie suivante sont passés par ce vérificateur.
+
+Les tests automatiques couvrent l'exemple du cours, dont l'optimum est 11, et huit fichiers
+volontairement défectueux. Ils cachaient un piège : en mode optimisé, le compilateur
+supprime les vérifications \texttt{assert}. Sans précaution, les tests réussiraient
+toujours, même avec un programme faux. Leur activation est maintenant forcée.
+
+\input{resultats}
+
+\begin{thebibliography}{99}\small
+\bibitem{bean1994} J. C. Bean. Genetic Algorithms and Random Keys for Sequencing and
+  Optimization. \emph{ORSA Journal on Computing}, 6(2):154--160, 1994.
+  \url{https://doi.org/10.1287/ijoc.6.2.154}
+\bibitem{clerc2002} M. Clerc, J. Kennedy. The particle swarm --- explosion, stability, and
+  convergence in a multidimensional complex space. \emph{IEEE Transactions on Evolutionary
+  Computation}, 6(1):58--73, 2002. \url{https://doi.org/10.1109/4235.985692}
+\bibitem{garey1976} M. R. Garey, D. S. Johnson, R. Sethi. The Complexity of Flowshop and
+  Jobshop Scheduling. \emph{Mathematics of Operations Research}, 1(2):117--129, 1976.
+  \url{https://doi.org/10.1287/moor.1.2.117}
+\bibitem{giffler1960} B. Giffler, G. L. Thompson. Algorithms for Solving
+  Production-Scheduling Problems. \emph{Operations Research}, 8(4):487--503, 1960.
+  \url{https://doi.org/10.1287/opre.8.4.487}
+\bibitem{goncalves2005} J. F. Gonçalves, J. J. M. Mendes, M. G. C. Resende. A hybrid genetic
+  algorithm for the job shop scheduling problem. \emph{European Journal of Operational
+  Research}, 167(1):77--95, 2005. Version de travail de 2002 :
+  \url{https://mauricio.resende.info/doc/hgajss.pdf}
+\bibitem{jsplib} JSPLIB, bibliothèque d'instances de Job Shop. Instances d'Adams, Balas et
+  Zawack (abz), Muth et Thompson (ft), Lawrence (la) et Taillard (ta).
+  \url{https://github.com/tamy0612/JSPLIB}
+\bibitem{kennedy1995} J. Kennedy, R. Eberhart. Particle Swarm Optimization.
+  \emph{Proceedings of ICNN'95}, vol. 4, p. 1942--1948, 1995.
+  \url{https://doi.org/10.1109/ICNN.1995.488968}
+\bibitem{lawler1981} E. L. Lawler, J. K. Lenstra, A. H. G. Rinnooy Kan. Recent developments
+  in deterministic sequencing and scheduling: a survey. Mathematisch Centrum, Amsterdam,
+  1981. \url{https://ir.cwi.nl/pub/9623/9623D.pdf}
+\bibitem{liang2006} J. J. Liang, A. K. Qin, P. N. Suganthan, S. Baskar. Comprehensive
+  learning particle swarm optimizer for global optimization of multimodal functions.
+  \emph{IEEE Transactions on Evolutionary Computation}, 10(3):281--295, 2006.
+  \url{https://doi.org/10.1109/TEVC.2005.857610}
+\bibitem{mendes2004} R. Mendes, J. Kennedy, J. Neves. The Fully Informed Particle Swarm:
+  Simpler, Maybe Better. \emph{IEEE Transactions on Evolutionary Computation}, 8(3):204--210,
+  2004.
+\bibitem{optimizizer} Optimizizer, meilleures bornes connues des instances de Taillard.
+  Page mise à jour le 12 décembre 2026. \url{https://optimizizer.com/TA.php}
+\bibitem{sha2006} D. Y. Sha, C.-Y. Hsu. A hybrid particle swarm optimization for job shop
+  scheduling problem. \emph{Computers \& Industrial Engineering}, 51(4):791--808, 2006.
+  \url{https://ir.lib.nycu.edu.tw/handle/11536/11465}
+\bibitem{shi1998} Y. Shi, R. Eberhart. A modified particle swarm optimizer. \emph{IEEE
+  International Conference on Evolutionary Computation}, 1998. Usage de 0,9 à 0,4 décrit
+  dans \url{https://pmc.ncbi.nlm.nih.gov/articles/PMC3833296}
+\end{thebibliography}
+\end{document}

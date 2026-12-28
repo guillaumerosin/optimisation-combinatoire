@@ -27,7 +27,7 @@
 \definecolor{grille}{HTML}{E6EAEF}
 \definecolor{fond}{HTML}{F3F5F8}
 
-\hypersetup{pdftitle={Résoudre le Job Shop avec un PSO pur},pdfauthor={Groupe B}}
+\hypersetup{pdftitle={Résoudre le Job Shop par essaims particulaires},pdfauthor={Groupe B}}
 \setlength{\parskip}{5pt}
 \setlength{\parindent}{0pt}
 \setlist{itemsep=2pt,topsep=2pt}
@@ -55,7 +55,7 @@
 \begin{titlepage}
 \centering
 \vspace*{4.5cm}
-{\Huge\bfseries Résoudre le Job Shop\\[8pt] avec un PSO pur\par}
+{\Huge\bfseries Résoudre le Job Shop\\[8pt] par essaims particulaires\par}
 \vspace{1cm}
 {\Large Analyse, choix et résultats\par}
 \vspace{3cm}
@@ -95,9 +95,13 @@ recherche tabou sur ce même problème.
 
 Je l'ai pourtant retirée. La recherche tabou fait partie des métaheuristiques attribuées
 aux autres groupes, et avec un hybride je n'aurais plus su dire ce qui venait de l'essaim.
-Le programme final est donc un PSO pur : tout ce que j'ai ajouté agit sur l'essaim
-lui-même, ou sur la façon de lire une particule. Ce choix a un coût, dont je parle dans
-les résultats.
+Le programme final n'utilise donc aucune recherche locale : tout ce que j'ai ajouté agit
+sur l'essaim lui-même, ou sur la façon de lire une particule.
+
+Ce n'est pas pour autant un PSO \og pur \fg{}, au sens de l'algorithme de 1995. Il emploie
+des variantes et des mécanismes de la famille du PSO : une topologie en anneau, CLPSO, des
+relances et plusieurs essaims qui échangent leur record. Je le décris donc comme un
+\textbf{PSO multi-essaims, sans recherche locale}.
 
 \section{Comprendre le problème}
 

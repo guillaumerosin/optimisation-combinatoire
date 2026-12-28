@@ -27,7 +27,7 @@ python3 tools/validate.py instances/abz5 abz5.json
 
 ## Méthode
 
-Le solveur est un PSO pur, sans recherche locale.
+Le solveur est un PSO multi-essaims (anneau et CLPSO), sans recherche locale.
 
 - **Codage** : chaque particule est un vecteur de clés aléatoires (*random
   keys*), une valeur réelle par opération.

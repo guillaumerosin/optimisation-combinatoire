@@ -231,8 +231,8 @@ Schedule solve(const Instance& instance, const SolverOptions& options) {
             // Initialisation aleatoire : chaque cle est tiree dans [0, 1[
             // et chaque vitesse dans [-vmax, vmax].
             randomize(particle);
-            // Desactive (en attente de l'avis du prof) : 3 particules du
-            // premier essaim partaient des regles SPT, MWKR et MOPNR.
+            // Desactive : 3 particules du premier essaim partaient des regles
+            // SPT, MWKR et MOPNR. Autorise, mais aucun gain mesure (voir rapport).
             // if (worker_id == 0 && index < 3) {
             //     particle.position = keys_from_priority(instance, index);
             //     particle.best_position = particle.position;

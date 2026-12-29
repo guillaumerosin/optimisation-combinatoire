@@ -1,5 +1,303 @@
 \section{Les résultats}
-\textcolor{accent}{\textbf{[À compléter : mesures en cours sur la version actuelle du code.]}}
+
+\subsection{Comment j'ai mesuré}
+
+Un PSO utilise le hasard. Un bon résultat isolé ne prouve donc rien. Pour comparer deux
+versions, j'ai suivi quatre règles :
+\begin{itemize}
+  \item les mêmes 7 instances pour toutes les versions ;
+  \item plusieurs graines aléatoires : 5 avec un seul essaim, 3 avec 12 essaims ;
+  \item 10 secondes par essai pour comparer les idées, 55 secondes pour la version finale ;
+  \item un seul changement à la fois entre deux versions voisines.
+\end{itemize}
+
+Le critère est l'\textbf{écart} au meilleur makespan connu :
+\[ \text{écart} = \frac{\text{makespan obtenu} - \text{meilleur connu}}{\text{meilleur connu}} \]
+Un écart de 0~\% signifie que le meilleur résultat connu est atteint. Les moyennes
+ci-dessous donnent le même poids à chaque instance. Tous les essais ont tourné sur le même
+ordinateur portable (AMD Ryzen 5 7535HS, 12 threads).
+
+\subsection{Ce qu'apporte chaque idée}
+
+\begin{table}[H]
+\centering
+\caption{Écart moyen sur les 7 instances, en 10 secondes. Chaque ligne modifie la précédente.}
+\label{tab:etapes}
+\begin{tabular}{lrr}
+\toprule
+Version & Essaims & Écart moyen\\
+\midrule
+Décodeur semi-actif, topologie globale & 1 & 18,8~\%\\
+Giffler-Thompson, $\delta = 1$ & 1 & 19,3~\%\\
+Giffler-Thompson, $\delta = 0{,}2$ & 1 & 7,8~\%\\
+\quad + anneau & 1 & 6,8~\%\\
+\quad + relance après 200 tours & 1 & 5,7~\%\\
+\quad + 12 essaims indépendants & 12 & 4,8~\%\\
+\quad + migration du record & 12 & 4,2~\%\\
+\quad + un essaim sur deux en CLPSO & 12 & 4,1~\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La deuxième ligne contredit ce que je pensais. Au hasard, Giffler-Thompson avec
+$\delta = 1$ battait nettement le décodeur semi-actif (figure~\ref{fig:hasard}). Avec
+l'essaim en marche, il ne fait pas mieux. Garantir des plannings actifs ne suffit donc pas.
+Le vrai gain vient de $\delta$ : passer de 1 à 0,2 réduit l'écart moyen de 19,3 à 7,8~\%.
+
+C'est de loin la plus grande amélioration du projet. Tous les mécanismes d'essaim réunis
+gagnent ensuite entre 3 et 4 points. \textbf{Choisir où chercher a compté davantage que la
+façon de chercher.}
+
+\subsection{Choisir $\delta$}
+
+\begin{table}[H]
+\centering
+\caption{Écart moyen (\%) selon $\delta$ : un essaim en anneau avec relance, 10 secondes,
+5 graines.}
+\label{tab:delta}
+\begin{tabular}{lrrrrrrrr}
+\toprule
+$\delta$ & abz5 & ft10 & la21 & la26 & ta01 & ta21 & ta41 & Moyenne\\
+\midrule
+0 & 2,48 & 3,14 & 3,90 & 2,10 & 6,42 & \textbf{9,18} & \textbf{15,81} & 6,15\\
+0,2 & \textbf{0,41} & \textbf{2,15} & \textbf{3,48} & \textbf{1,99} & \textbf{5,51} & 10,28 & 16,31 & \textbf{5,73}\\
+0,5 & 1,05 & 2,19 & 3,84 & 5,76 & 7,25 & 11,63 & 20,67 & 7,49\\
+1 & 5,71 & 7,46 & 12,45 & 16,32 & 16,25 & 24,10 & 34,26 & 16,65\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La valeur 0,2 est la meilleure en moyenne, mais pas partout. Sur les deux plus grandes
+instances, $\delta = 0$ fait mieux. Cela me paraît logique : avec 400 ou 600 opérations, dix
+secondes ne suffisent pas pour explorer, et un espace plus petit aide. Sur abz5, c'est
+l'inverse : $\delta = 0$ reste bloqué à 2,48~\%, ce qui rappelle l'avertissement de
+Gonçalves et al.
+
+Je garde 0,2 parce que je ne connais pas la taille des instances du concours. C'est un
+compromis, pas une valeur idéale.
+
+\subsection{Anneau ou CLPSO ?}
+
+\begin{table}[H]
+\centering
+\caption{Écart moyen (\%) des deux variantes seules : un essaim, 10 secondes, 5 graines.}
+\label{tab:variantes}
+\begin{tabular}{lrrrrrrrr}
+\toprule
+Variante & abz5 & ft10 & la21 & la26 & ta01 & ta21 & ta41 & Moyenne\\
+\midrule
+Anneau + relance & 0,41 & 2,15 & 3,48 & 1,99 & 5,51 & 10,28 & \textbf{16,31} & 5,73\\
+CLPSO & 0,41 & 2,13 & \textbf{1,78} & 1,95 & \textbf{4,14} & 10,32 & 18,17 & 5,56\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+En moyenne, les deux se valent. Le détail est plus intéressant : CLPSO est meilleur sur la21
+et ta01, l'anneau sur ta41, la plus grande. Leurs points forts sont différents, d'où l'idée
+de les faire travailler ensemble.
+
+\subsection{Faut-il aider les particules au départ ?}
+\label{sec:regles}
+
+Dans une version précédente, trois particules du premier essaim ne partaient pas au hasard.
+Elles suivaient chacune une règle de priorité classique :
+\begin{itemize}
+  \item \textbf{SPT} : l'opération la plus courte d'abord ;
+  \item \textbf{MWKR} : le job à qui il reste le plus de travail d'abord ;
+  \item \textbf{MOPNR} : le job à qui il reste le plus d'opérations d'abord.
+\end{itemize}
+
+J'avais un doute : est-ce encore un PSO si on lui souffle des solutions ? J'ai désactivé ces
+règles et posé la question à notre professeur. Sa réponse est qu'elles sont acceptables tant
+qu'elles servent seulement à initialiser les particules, et jamais à chercher ou à améliorer
+pendant les itérations.
+
+Restait à savoir si elles sont utiles. J'ai comparé la version finale avec et sans ces
+règles : mêmes instances, mêmes 3 graines, 55 secondes par essai. J'ai fixé le critère avant
+de lire les résultats : \textbf{je ne les réactive que si le gain moyen dépasse les
+variations observées d'une graine à l'autre}.
+
+\begin{table}[H]
+\centering
+\caption{Écart moyen (\%) avec et sans les règles de départ : 12 essaims, 55 secondes,
+3 graines.}
+\label{tab:regles}
+\begin{tabular}{lrrrrrrrr}
+\toprule
+Départ & abz5 & ft10 & la21 & la26 & ta01 & ta21 & ta41 & Moyenne\\
+\midrule
+Tout au hasard & 0,41 & 2,08 & 1,12 & 0,00 & 3,47 & 4,34 & 12,01 & \textbf{3,35}\\
+Avec SPT, MWKR, MOPNR & 0,41 & 2,11 & 1,18 & 0,00 & 3,71 & 5,18 & 13,74 & 3,76\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{La même comparaison, graine par graine (écart moyen sur les 7 instances, en \%).}
+\label{tab:reglesgraines}
+\begin{tabular}{lrrr}
+\toprule
+Départ & Graine 0 & Graine 1 & Graine 2\\
+\midrule
+Tout au hasard & 3,28 & 3,61 & 3,15\\
+Avec SPT, MWKR, MOPNR & 3,81 & 3,84 & 3,63\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Il n'y a aucun gain. Les petites instances ne montrent presque pas de différence. Sur ta21 et
+ta41, les résultats avec règles sont même moins bons, et c'est le cas en moyenne pour chacune
+des trois graines. La version avec règles n'était pourtant pas désavantagée : elle a fait
+environ 13~\% d'évaluations en plus sur ces deux instances, l'ordinateur étant sans doute
+moins occupé à ce moment-là.
+
+Je reste prudent sur l'explication. Le décodeur produit déjà de bons plannings au hasard, donc
+trois particules guidées apportent peu. Il est aussi possible que leur record, transmis par la
+migration, attire les autres essaims trop tôt vers la même zone. Avec trois graines, je peux dire que
+ces règles \textbf{n'ont pas aidé}, mais pas prouver qu'elles nuisent.
+
+\textbf{Ma décision : je garde un départ entièrement aléatoire.} Le résultat n'est pas moins
+bon, et le programme est plus simple.
+
+\subsection{La version finale}
+
+\begin{table}[H]
+\centering
+\caption{Version finale sans les règles de départ : 12 essaims, 55 secondes, 3 graines.}
+\label{tab:final}
+\begin{tabular}{lrrrrr}
+\toprule
+Instance & Meilleur connu & Mon meilleur & Mon pire & Écart moyen & Évaluations/s\\
+\midrule
+abz5 & 1\,234 & 1\,239 & 1\,239 & 0,41~\% & 1\,027\,000\\
+ft10 & 930 & 949 & 950 & 2,08~\% & 1\,041\,000\\
+la21 & 1\,046 & 1\,056 & 1\,059 & 1,12~\% & 470\,000\\
+la26 & 1\,218 & \textbf{1\,218} & \textbf{1\,218} & \textbf{0,00~\%} & 264\,000\\
+ta01 & 1\,231 & 1\,265 & 1\,278 & 3,47~\% & 330\,000\\
+ta21 & 1\,642 & 1\,695 & 1\,729 & 4,34~\% & 136\,000\\
+ta41 & 2\,006 & 2\,216 & 2\,274 & 12,01~\% & 69\,000\\
+\midrule
+Moyenne & & & & \textbf{3,35~\%} &\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+L'optimum de la26 est atteint à chaque essai. Les écarts restent faibles jusqu'à 200
+opérations, puis augmentent avec la taille.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.52\textwidth,height=6cm,title={abz5 (100 opérations)},title style={font=\small},
+  xmode=log,xmin=0.001,xmax=60,ymin=0,ymax=60,xlabel={temps (s)},ylabel={écart (\%)},
+  grid=major,grid style={grille},every axis plot/.append style={const plot,thick}]
+  \addplot[gris,dashed] table[col sep=semicolon,x=t,y=ecart] {donnees/ecart_abz5_BASE55.csv};
+  \addplot[jzero] table[col sep=semicolon,x=t,y=ecart] {donnees/ecart_abz5_FINAL.csv};
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[width=0.52\textwidth,height=6cm,title={ta41 (600 opérations)},title style={font=\small},
+  xmode=log,xmin=0.001,xmax=60,ymin=0,ymax=150,xlabel={temps (s)},
+  grid=major,grid style={grille},every axis plot/.append style={const plot,thick},
+  legend style={draw=none,font=\scriptsize,at={(0.97,0.97)},anchor=north east}]
+  \addplot[gris,dashed] table[col sep=semicolon,x=t,y=ecart] {donnees/ecart_ta41_BASE55.csv};
+  \addlegendentry{version de départ}
+  \addplot[jzero] table[col sep=semicolon,x=t,y=ecart] {donnees/ecart_ta41_FINAL.csv};
+  \addlegendentry{version finale}
+\end{axis}
+\end{tikzpicture}
+\caption{Progression en 55 secondes, une graine par courbe. L'échelle de temps est
+logarithmique. La version de départ utilise un essaim, une topologie globale et le décodeur
+semi-actif.}
+\label{fig:conv}
+\end{figure}
+
+Les deux instances racontent des histoires opposées. Sur abz5, le dernier record tombe avant
+une seconde, puis plus rien. Sur ta41, le programme progresse encore à la 47\ieme{} seconde.
+Une petite instance ne manque pas de temps, alors qu'une grande en manque clairement. Il faut
+aussi noter que l'inertie diminue vers la fin, ce qui pousse l'essaim à affiner ses solutions.
+
+\subsection{Un plafond suspect}
+
+Un détail m'a intrigué : sur abz5, tous les essais finissent à 1\,239 exactement, quelle que
+soit la graine, en 10 comme en 55 secondes. Un essaim simplement malchanceux donnerait des
+valeurs différentes. J'ai donc soupçonné le décodeur : avec $\delta = 0{,}2$, l'optimum 1\,234
+est peut-être impossible à construire.
+
+Pour le vérifier, j'ai relancé les deux plus petites instances en élargissant la fenêtre.
+
+\begin{table}[H]
+\centering
+\caption{Makespans obtenus avec 12 essaims et 3 graines. Les essais à 0,2 durent 55 secondes,
+les autres 20 secondes.}
+\label{tab:plafond}
+\begin{tabular}{lccc}
+\toprule
+Instance (optimum) & $\delta = 0{,}2$ & $\delta = 0{,}35$ & $\delta = 0{,}5$\\
+\midrule
+abz5 (1\,234) & 1\,239, 1\,239, 1\,239 & 1\,239, 1\,238, 1\,238 & 1\,238, \textbf{1\,234}, \textbf{1\,234}\\
+ft10 (930) & 949, 949, 950 & 943, 943, 942 & 943, 937, 945\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Le résultat va dans le sens de mon hypothèse. Avec $\delta = 0{,}5$, le programme trouve
+l'optimum d'abz5 deux fois sur trois, en presque trois fois moins de temps. Sur ft10, il gagne aussi
+nettement. \textbf{Le plafond venait donc très probablement de mon réglage, pas de l'essaim.}
+
+Cela confirme le compromis vu plus haut. Une fenêtre étroite aide les grandes instances, qui
+manquent de temps. Une fenêtre large aide les petites, qui ont le temps de l'explorer.
+
+\subsection{Le prix de l'absence de recherche locale}
+
+Gonçalves, Mendes et Resende~\cite{goncalves2005} utilisent un codage proche du mien, mais
+ajoutent une recherche locale. Ils obtiennent 930 sur ft10, 1\,046 sur la21 et 1\,218 sur
+la26. Avec les réglages finaux, mes
+meilleurs résultats sont 949, 1\,056 et 1\,218.
+
+La comparaison n'est pas équitable dans un sens ni dans l'autre : leur ordinateur était bien
+plus lent, mais leurs calculs duraient de 5 à 23 minutes sur ces instances. Elle indique tout
+de même ce que je laisse probablement de côté : environ 1 à 2~\% sur les instances moyennes.
+J'accepte ce prix, puisque le but était de montrer ce que vaut un essaim.
 
 \section{Ce que j'en conclus}
-\textcolor{accent}{\textbf{[À compléter après les mesures.]}}
+
+\subsection{Mes réponses aux questions de départ}
+
+\begin{enumerate}
+  \item \textbf{Pourquoi est-ce difficile ?} Parce que chaque décision locale se répercute
+    sur tout le planning, et que le nombre d'ordres possibles explose avec la taille.
+  \item \textbf{Comment utiliser le PSO sur un problème d'ordre ?} En gardant sa formule et en
+    confiant la traduction à un décodeur. C'est ce décodeur, et surtout $\delta$, qui a apporté
+    le plus grand gain.
+  \item \textbf{Pourquoi l'essaim s'arrête-t-il ?} Parce que les particules finissent par se
+    ressembler. L'anneau, les relances et les essaims multiples ont tous réduit l'écart.
+  \item \textbf{Comment savoir si une idée aide ?} En répétant les essais. Certaines de mes
+    intuitions étaient fausses, comme le rôle de Giffler-Thompson seul
+    ou l'intérêt des règles de départ.
+\end{enumerate}
+
+\subsection{Les limites de mon travail}
+
+\begin{itemize}
+  \item Trois à cinq graines par version suffisent pour voir les grands écarts, pas les petits.
+    Le passage de 4,2 à 4,1~\% avec les essaims mixtes est \textbf{trop faible pour être
+    affirmé}. Je garde ce mélange pour sa polyvalence, pas pour ce dixième de point.
+  \item J'ai réglé les paramètres sur les instances qui servent aussi à les évaluer. Les
+    résultats du concours pourraient donc être un peu moins bons.
+  \item Les grandes instances restent mon point faible, avec 12~\% d'écart sur ta41.
+  \item La vitesse dépend de l'ordinateur. Avec moins de cœurs, il y aura moins d'essaims.
+\end{itemize}
+
+\subsection{Ce que j'essaierais ensuite}
+
+La piste la plus claire est d'adapter $\delta$ à la taille de l'instance, ou de donner une
+valeur différente à chaque essaim. Mes mesures montrent qu'aucune valeur n'est la meilleure
+partout : 0,5 atteint l'optimum d'abz5, alors que 0 est préférable sur ta41 en 10 secondes. Ce serait aussi un changement simple, qui reste un mécanisme d'essaim.
+
+\subsection{Pour finir}
+
+En partant du même temps de calcul, l'écart sur ta41 est passé de 38~\% pour la version de
+départ à environ 12~\%. Je retiens surtout la méthode : formuler une
+hypothèse, changer une seule chose, mesurer plusieurs fois, et accepter d'avoir tort.
